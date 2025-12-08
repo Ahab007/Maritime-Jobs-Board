@@ -1,16 +1,504 @@
 import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
+import { setupAuth, isAuthenticated } from "./replitAuth";
+import { ObjectStorageService, ObjectNotFoundError } from "./objectStorage";
+import { ObjectPermission } from "./objectAcl";
+import { insertJobSchema, insertCompanySchema, insertJobSeekerProfileSchema, insertApplicationSchema } from "@shared/schema";
+import { z } from "zod";
+
+const roleSchema = z.object({
+  role: z.enum(["employer", "jobseeker"]),
+});
+
+const companyCreateSchema = insertCompanySchema.omit({ userId: true });
+const companyUpdateSchema = companyCreateSchema.partial();
+
+const jobCreateSchema = insertJobSchema.omit({ companyId: true });
+const jobUpdateSchema = jobCreateSchema.partial();
+
+const profileSchema = insertJobSeekerProfileSchema.omit({ userId: true });
+
+const applicationCreateSchema = z.object({
+  jobId: z.string(),
+  coverLetter: z.string().optional(),
+  cvUrl: z.string().optional(),
+  cvFileName: z.string().optional(),
+});
+
+const applicationStatusSchema = z.object({
+  status: z.enum(["submitted", "reviewed", "shortlisted", "interviewed", "offered", "rejected", "withdrawn"]),
+  notes: z.string().optional(),
+});
+
+const savedJobSchema = z.object({
+  jobId: z.string(),
+});
+
+const cvUpdateSchema = z.object({
+  cvUrl: z.string(),
+  cvFileName: z.string(),
+});
 
 export async function registerRoutes(
   httpServer: Server,
   app: Express
 ): Promise<Server> {
-  // put application routes here
-  // prefix all routes with /api
+  await setupAuth(app);
 
-  // use storage to perform CRUD operations on the storage interface
-  // e.g. storage.insertUser(user) or storage.getUserByUsername(username)
+  // Auth routes
+  app.get("/api/auth/user", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const user = await storage.getUser(userId);
+      res.json(user);
+    } catch (error) {
+      console.error("Error fetching user:", error);
+      res.status(500).json({ message: "Failed to fetch user" });
+    }
+  });
+
+  app.post("/api/auth/role", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const parsed = roleSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Invalid role", errors: parsed.error.flatten() });
+      }
+      const user = await storage.updateUserRole(userId, parsed.data.role);
+      res.json(user);
+    } catch (error) {
+      console.error("Error updating role:", error);
+      res.status(500).json({ message: "Failed to update role" });
+    }
+  });
+
+  // Profile routes
+  app.get("/api/profile", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const profile = await storage.getJobSeekerProfile(userId);
+      res.json(profile || null);
+    } catch (error) {
+      console.error("Error fetching profile:", error);
+      res.status(500).json({ message: "Failed to fetch profile" });
+    }
+  });
+
+  app.put("/api/profile", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const parsed = profileSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Invalid profile data", errors: parsed.error.flatten() });
+      }
+      const profileData = { ...parsed.data, userId };
+      const profile = await storage.upsertJobSeekerProfile(profileData);
+      res.json(profile);
+    } catch (error) {
+      console.error("Error updating profile:", error);
+      res.status(500).json({ message: "Failed to update profile" });
+    }
+  });
+
+  // Company routes
+  app.get("/api/company", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const company = await storage.getCompanyByUserId(userId);
+      res.json(company || null);
+    } catch (error) {
+      console.error("Error fetching company:", error);
+      res.status(500).json({ message: "Failed to fetch company" });
+    }
+  });
+
+  app.post("/api/company", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const existing = await storage.getCompanyByUserId(userId);
+      if (existing) {
+        return res.status(400).json({ message: "Company already exists" });
+      }
+      const parsed = companyCreateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Invalid company data", errors: parsed.error.flatten() });
+      }
+      const companyData = { ...parsed.data, userId };
+      const company = await storage.createCompany(companyData);
+      res.json(company);
+    } catch (error) {
+      console.error("Error creating company:", error);
+      res.status(500).json({ message: "Failed to create company" });
+    }
+  });
+
+  app.put("/api/company", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const existing = await storage.getCompanyByUserId(userId);
+      if (!existing) {
+        return res.status(404).json({ message: "Company not found" });
+      }
+      const parsed = companyUpdateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Invalid company data", errors: parsed.error.flatten() });
+      }
+      const company = await storage.updateCompany(existing.id, parsed.data);
+      res.json(company);
+    } catch (error) {
+      console.error("Error updating company:", error);
+      res.status(500).json({ message: "Failed to update company" });
+    }
+  });
+
+  app.get("/api/companies", async (req, res) => {
+    try {
+      const companies = await storage.getAllCompanies();
+      res.json(companies);
+    } catch (error) {
+      console.error("Error fetching companies:", error);
+      res.status(500).json({ message: "Failed to fetch companies" });
+    }
+  });
+
+  app.get("/api/companies/:id", async (req, res) => {
+    try {
+      const company = await storage.getCompanyById(req.params.id);
+      if (!company) {
+        return res.status(404).json({ message: "Company not found" });
+      }
+      res.json(company);
+    } catch (error) {
+      console.error("Error fetching company:", error);
+      res.status(500).json({ message: "Failed to fetch company" });
+    }
+  });
+
+  // Jobs routes
+  app.get("/api/jobs", async (req, res) => {
+    try {
+      const filters = {
+        search: req.query.search as string | undefined,
+        vesselType: req.query.vesselType as string | undefined,
+        jobType: req.query.jobType as string | undefined,
+        location: req.query.location as string | undefined,
+      };
+      const jobs = await storage.getAllJobs(filters);
+      res.json(jobs);
+    } catch (error) {
+      console.error("Error fetching jobs:", error);
+      res.status(500).json({ message: "Failed to fetch jobs" });
+    }
+  });
+
+  app.get("/api/jobs/:id", async (req, res) => {
+    try {
+      const job = await storage.getJobById(req.params.id);
+      if (!job) {
+        return res.status(404).json({ message: "Job not found" });
+      }
+      res.json(job);
+    } catch (error) {
+      console.error("Error fetching job:", error);
+      res.status(500).json({ message: "Failed to fetch job" });
+    }
+  });
+
+  app.post("/api/jobs", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const company = await storage.getCompanyByUserId(userId);
+      if (!company) {
+        return res.status(400).json({ message: "You must create a company first" });
+      }
+      const parsed = jobCreateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Invalid job data", errors: parsed.error.flatten() });
+      }
+      const jobData = { ...parsed.data, companyId: company.id };
+      const job = await storage.createJob(jobData);
+      res.json(job);
+    } catch (error) {
+      console.error("Error creating job:", error);
+      res.status(500).json({ message: "Failed to create job" });
+    }
+  });
+
+  app.put("/api/jobs/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const company = await storage.getCompanyByUserId(userId);
+      if (!company) {
+        return res.status(403).json({ message: "Forbidden" });
+      }
+      const existingJob = await storage.getJobById(req.params.id);
+      if (!existingJob || existingJob.companyId !== company.id) {
+        return res.status(403).json({ message: "Forbidden" });
+      }
+      const parsed = jobUpdateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Invalid job data", errors: parsed.error.flatten() });
+      }
+      const job = await storage.updateJob(req.params.id, parsed.data);
+      res.json(job);
+    } catch (error) {
+      console.error("Error updating job:", error);
+      res.status(500).json({ message: "Failed to update job" });
+    }
+  });
+
+  app.delete("/api/jobs/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const company = await storage.getCompanyByUserId(userId);
+      if (!company) {
+        return res.status(403).json({ message: "Forbidden" });
+      }
+      const existingJob = await storage.getJobById(req.params.id);
+      if (!existingJob || existingJob.companyId !== company.id) {
+        return res.status(403).json({ message: "Forbidden" });
+      }
+      await storage.deleteJob(req.params.id);
+      res.json({ success: true });
+    } catch (error) {
+      console.error("Error deleting job:", error);
+      res.status(500).json({ message: "Failed to delete job" });
+    }
+  });
+
+  // Employer routes
+  app.get("/api/employer/jobs", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const company = await storage.getCompanyByUserId(userId);
+      if (!company) {
+        return res.json([]);
+      }
+      const jobs = await storage.getJobsByCompanyId(company.id);
+      res.json(jobs);
+    } catch (error) {
+      console.error("Error fetching employer jobs:", error);
+      res.status(500).json({ message: "Failed to fetch jobs" });
+    }
+  });
+
+  app.get("/api/employer/applications", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const company = await storage.getCompanyByUserId(userId);
+      if (!company) {
+        return res.json([]);
+      }
+      const applications = await storage.getApplicationsByCompanyId(company.id);
+      res.json(applications);
+    } catch (error) {
+      console.error("Error fetching employer applications:", error);
+      res.status(500).json({ message: "Failed to fetch applications" });
+    }
+  });
+
+  app.get("/api/employer/applications/recent", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const company = await storage.getCompanyByUserId(userId);
+      if (!company) {
+        return res.json([]);
+      }
+      const applications = await storage.getApplicationsByCompanyId(company.id);
+      res.json(applications.slice(0, 5));
+    } catch (error) {
+      console.error("Error fetching recent applications:", error);
+      res.status(500).json({ message: "Failed to fetch applications" });
+    }
+  });
+
+  // Application routes
+  app.get("/api/applications", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const applications = await storage.getApplicationsByUserId(userId);
+      res.json(applications);
+    } catch (error) {
+      console.error("Error fetching applications:", error);
+      res.status(500).json({ message: "Failed to fetch applications" });
+    }
+  });
+
+  app.post("/api/applications", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const parsed = applicationCreateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Invalid application data", errors: parsed.error.flatten() });
+      }
+      const { jobId, coverLetter, cvUrl, cvFileName } = parsed.data;
+      
+      const existing = await storage.getApplicationByUserAndJob(userId, jobId);
+      if (existing) {
+        return res.status(400).json({ message: "You have already applied to this job" });
+      }
+      
+      const application = await storage.createApplication({
+        userId,
+        jobId,
+        coverLetter,
+        cvUrl,
+        cvFileName,
+      });
+      res.json(application);
+    } catch (error) {
+      console.error("Error creating application:", error);
+      res.status(500).json({ message: "Failed to create application" });
+    }
+  });
+
+  app.patch("/api/applications/:id/status", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const company = await storage.getCompanyByUserId(userId);
+      if (!company) {
+        return res.status(403).json({ message: "Forbidden" });
+      }
+      const parsed = applicationStatusSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Invalid status data", errors: parsed.error.flatten() });
+      }
+      const { status, notes } = parsed.data;
+      const application = await storage.updateApplicationStatus(req.params.id, status, notes);
+      res.json(application);
+    } catch (error) {
+      console.error("Error updating application:", error);
+      res.status(500).json({ message: "Failed to update application" });
+    }
+  });
+
+  // Saved jobs routes
+  app.get("/api/saved-jobs", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const savedJobs = await storage.getSavedJobsByUserId(userId);
+      res.json(savedJobs);
+    } catch (error) {
+      console.error("Error fetching saved jobs:", error);
+      res.status(500).json({ message: "Failed to fetch saved jobs" });
+    }
+  });
+
+  app.post("/api/saved-jobs", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const parsed = savedJobSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Invalid data", errors: parsed.error.flatten() });
+      }
+      const { jobId } = parsed.data;
+      const exists = await storage.isSavedJob(userId, jobId);
+      if (exists) {
+        return res.status(400).json({ message: "Job already saved" });
+      }
+      const savedJob = await storage.createSavedJob({ userId, jobId });
+      res.json(savedJob);
+    } catch (error) {
+      console.error("Error saving job:", error);
+      res.status(500).json({ message: "Failed to save job" });
+    }
+  });
+
+  app.delete("/api/saved-jobs/:jobId", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      await storage.deleteSavedJob(userId, req.params.jobId);
+      res.json({ success: true });
+    } catch (error) {
+      console.error("Error removing saved job:", error);
+      res.status(500).json({ message: "Failed to remove saved job" });
+    }
+  });
+
+  app.get("/api/saved-jobs/check/:jobId", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const isSaved = await storage.isSavedJob(userId, req.params.jobId);
+      res.json({ isSaved });
+    } catch (error) {
+      console.error("Error checking saved job:", error);
+      res.status(500).json({ message: "Failed to check saved job" });
+    }
+  });
+
+  // Object storage routes
+  app.post("/api/objects/upload", isAuthenticated, async (req: any, res) => {
+    try {
+      const objectStorageService = new ObjectStorageService();
+      const uploadURL = await objectStorageService.getObjectEntityUploadURL();
+      res.json({ uploadURL });
+    } catch (error) {
+      console.error("Error getting upload URL:", error);
+      res.status(500).json({ message: "Failed to get upload URL" });
+    }
+  });
+
+  app.put("/api/profile/cv", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const parsed = cvUpdateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Invalid CV data", errors: parsed.error.flatten() });
+      }
+      const { cvUrl, cvFileName } = parsed.data;
+      
+      const objectStorageService = new ObjectStorageService();
+      const objectPath = await objectStorageService.trySetObjectEntityAclPolicy(cvUrl, {
+        owner: userId,
+        visibility: "private",
+      });
+      
+      const profile = await storage.updateProfileCv(userId, objectPath, cvFileName);
+      res.json(profile);
+    } catch (error) {
+      console.error("Error updating CV:", error);
+      res.status(500).json({ message: "Failed to update CV" });
+    }
+  });
+
+  app.get("/objects/:objectPath(*)", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user?.claims?.sub;
+      const objectStorageService = new ObjectStorageService();
+      const objectFile = await objectStorageService.getObjectEntityFile(req.path);
+      const canAccess = await objectStorageService.canAccessObjectEntity({
+        objectFile,
+        userId,
+        requestedPermission: ObjectPermission.READ,
+      });
+      if (!canAccess) {
+        return res.sendStatus(401);
+      }
+      objectStorageService.downloadObject(objectFile, res);
+    } catch (error) {
+      console.error("Error accessing object:", error);
+      if (error instanceof ObjectNotFoundError) {
+        return res.sendStatus(404);
+      }
+      return res.sendStatus(500);
+    }
+  });
+
+  app.get("/public-objects/:filePath(*)", async (req, res) => {
+    try {
+      const filePath = req.params.filePath;
+      const objectStorageService = new ObjectStorageService();
+      const file = await objectStorageService.searchPublicObject(filePath);
+      if (!file) {
+        return res.status(404).json({ error: "File not found" });
+      }
+      objectStorageService.downloadObject(file, res);
+    } catch (error) {
+      console.error("Error fetching public object:", error);
+      return res.status(500).json({ error: "Internal server error" });
+    }
+  });
 
   return httpServer;
 }
