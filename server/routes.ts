@@ -325,6 +325,25 @@ export async function registerRoutes(
     }
   });
 
+  app.patch("/api/jobs/:id/featured", isAuthenticated, requireRole("employer"), async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const company = await storage.getCompanyByUserId(userId);
+      if (!company) {
+        return res.status(403).json({ message: "Forbidden" });
+      }
+      const existingJob = await storage.getJobById(req.params.id);
+      if (!existingJob || existingJob.companyId !== company.id) {
+        return res.status(403).json({ message: "Forbidden" });
+      }
+      const job = await storage.updateJob(req.params.id, { isFeatured: !existingJob.isFeatured });
+      res.json(job);
+    } catch (error) {
+      console.error("Error toggling featured status:", error);
+      res.status(500).json({ message: "Failed to toggle featured status" });
+    }
+  });
+
   // Employer routes
   app.get("/api/employer/jobs", isAuthenticated, requireRole("employer"), async (req: any, res) => {
     try {

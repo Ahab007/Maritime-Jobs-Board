@@ -1,6 +1,7 @@
 import { useEffect } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation } from "@tanstack/react-query";
 import { Link } from "wouter";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 import {
   Briefcase,
   Users,
@@ -12,6 +13,7 @@ import {
   CheckCircle,
   FileText,
   Edit,
+  Star,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -73,6 +75,27 @@ export default function EmployerDashboard() {
   const { data: recentApplications, isLoading: applicationsLoading } = useQuery<ApplicationWithUser[]>({
     queryKey: ["/api/employer/applications/recent"],
     enabled: isAuthenticated && user?.role === "employer",
+  });
+
+  const toggleFeaturedMutation = useMutation({
+    mutationFn: async (jobId: string) => {
+      return apiRequest("PATCH", `/api/jobs/${jobId}/featured`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/employer/jobs"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/jobs"] });
+      toast({
+        title: "Success",
+        description: "Job featured status updated.",
+      });
+    },
+    onError: () => {
+      toast({
+        title: "Error",
+        description: "Failed to update featured status.",
+        variant: "destructive",
+      });
+    },
   });
 
   if (authLoading) {
@@ -231,9 +254,26 @@ export default function EmployerDashboard() {
                         </div>
                       </div>
                       <div className="flex items-center gap-2">
+                        {job.isFeatured && (
+                          <Badge className="text-xs bg-amber-500/20 text-amber-700 dark:text-amber-300 border-amber-500/30">
+                            <Star className="h-3 w-3 mr-1 fill-current" />
+                            Featured
+                          </Badge>
+                        )}
                         <Badge variant={job.isActive ? "default" : "secondary"} size="sm">
                           {job.isActive ? "Active" : "Closed"}
                         </Badge>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => toggleFeaturedMutation.mutate(job.id)}
+                          disabled={toggleFeaturedMutation.isPending}
+                          data-testid={`button-toggle-featured-${job.id}`}
+                          title={job.isFeatured ? "Remove from featured" : "Mark as featured"}
+                          aria-label={job.isFeatured ? "Remove job from featured listings" : "Mark job as featured"}
+                        >
+                          <Star className={`h-4 w-4 ${job.isFeatured ? "fill-amber-500 text-amber-500" : ""}`} />
+                        </Button>
                         <Link href={`/employer/jobs/${job.id}/edit`}>
                           <Button variant="ghost" size="icon">
                             <Edit className="h-4 w-4" />

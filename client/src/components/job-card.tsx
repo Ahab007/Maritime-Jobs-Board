@@ -1,5 +1,5 @@
 import { Link } from "wouter";
-import { MapPin, Ship, Clock, Bookmark, BookmarkCheck, DollarSign } from "lucide-react";
+import { MapPin, Ship, Clock, Bookmark, BookmarkCheck, DollarSign, Star } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -50,7 +50,14 @@ export function JobCard({ job, isSaved = false, onToggleSave, showCompanyLogo = 
   const timeAgo = job.createdAt ? formatDistanceToNow(new Date(job.createdAt), { addSuffix: true }) : null;
 
   return (
-    <Card className="hover-elevate transition-all duration-200" data-testid={`card-job-${job.id}`}>
+    <Card 
+      className={`hover-elevate transition-all duration-200 ${
+        job.isFeatured 
+          ? "ring-2 ring-amber-500/30 dark:ring-amber-400/30 bg-gradient-to-r from-amber-500/5 to-transparent dark:from-amber-400/5" 
+          : ""
+      }`} 
+      data-testid={`card-job-${job.id}`}
+    >
       <CardContent className="p-4">
         <div className="flex gap-4">
           {showCompanyLogo && (
@@ -135,7 +142,8 @@ export function JobCard({ job, isSaved = false, onToggleSave, showCompanyLogo = 
                 </Badge>
               )}
               {job.isFeatured && (
-                <Badge className="text-xs bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20">
+                <Badge className="text-xs bg-amber-500/20 text-amber-700 dark:text-amber-300 border-amber-500/30">
+                  <Star className="h-3 w-3 mr-1 fill-current" />
                   Featured
                 </Badge>
               )}
