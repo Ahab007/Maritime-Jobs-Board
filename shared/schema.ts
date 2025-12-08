@@ -1,18 +1,277 @@
-import { sql } from "drizzle-orm";
-import { pgTable, text, varchar } from "drizzle-orm/pg-core";
+import { sql, relations } from "drizzle-orm";
+import {
+  index,
+  jsonb,
+  pgTable,
+  timestamp,
+  varchar,
+  text,
+  integer,
+  boolean,
+  pgEnum,
+} from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
+// Enums
+export const userRoleEnum = pgEnum("user_role", ["employer", "jobseeker"]);
+export const jobTypeEnum = pgEnum("job_type", ["full_time", "contract", "temporary", "part_time"]);
+export const experienceLevelEnum = pgEnum("experience_level", ["entry", "junior", "mid", "senior", "executive"]);
+export const applicationStatusEnum = pgEnum("application_status", ["submitted", "reviewed", "shortlisted", "interviewed", "offered", "rejected", "withdrawn"]);
+
+// Session storage table (required for Replit Auth)
+export const sessions = pgTable(
+  "sessions",
+  {
+    sid: varchar("sid").primaryKey(),
+    sess: jsonb("sess").notNull(),
+    expire: timestamp("expire").notNull(),
+  },
+  (table) => [index("IDX_session_expire").on(table.expire)],
+);
+
+// Users table (required for Replit Auth)
 export const users = pgTable("users", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  username: text("username").notNull().unique(),
-  password: text("password").notNull(),
+  email: varchar("email").unique(),
+  firstName: varchar("first_name"),
+  lastName: varchar("last_name"),
+  profileImageUrl: varchar("profile_image_url"),
+  role: userRoleEnum("role").default("jobseeker"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
 });
 
-export const insertUserSchema = createInsertSchema(users).pick({
-  username: true,
-  password: true,
+// Company profiles for employers
+export const companies = pgTable("companies", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id),
+  name: varchar("name").notNull(),
+  description: text("description"),
+  logoUrl: varchar("logo_url"),
+  bannerUrl: varchar("banner_url"),
+  website: varchar("website"),
+  location: varchar("location"),
+  fleetSize: integer("fleet_size"),
+  foundedYear: integer("founded_year"),
+  contactEmail: varchar("contact_email"),
+  contactPhone: varchar("contact_phone"),
+  vesselTypes: text("vessel_types").array(),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
 });
 
-export type InsertUser = z.infer<typeof insertUserSchema>;
+// Job seeker profiles
+export const jobSeekerProfiles = pgTable("job_seeker_profiles", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id),
+  title: varchar("title"),
+  summary: text("summary"),
+  cvUrl: varchar("cv_url"),
+  cvFileName: varchar("cv_file_name"),
+  experienceYears: integer("experience_years"),
+  currentRank: varchar("current_rank"),
+  desiredRank: varchar("desired_rank"),
+  vesselTypes: text("vessel_types").array(),
+  certifications: text("certifications").array(),
+  availability: varchar("availability"),
+  preferredLocations: text("preferred_locations").array(),
+  expectedSalary: varchar("expected_salary"),
+  phone: varchar("phone"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+// Job listings
+export const jobs = pgTable("jobs", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  companyId: varchar("company_id").notNull().references(() => companies.id),
+  title: varchar("title").notNull(),
+  description: text("description").notNull(),
+  requirements: text("requirements"),
+  responsibilities: text("responsibilities"),
+  vesselType: varchar("vessel_type"),
+  rank: varchar("rank"),
+  location: varchar("location"),
+  jobType: jobTypeEnum("job_type").default("full_time"),
+  experienceLevel: experienceLevelEnum("experience_level").default("mid"),
+  salaryMin: integer("salary_min"),
+  salaryMax: integer("salary_max"),
+  salaryCurrency: varchar("salary_currency").default("USD"),
+  certifications: text("certifications").array(),
+  benefits: text("benefits"),
+  isActive: boolean("is_active").default(true),
+  isFeatured: boolean("is_featured").default(false),
+  applicationDeadline: timestamp("application_deadline"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+// Job applications
+export const applications = pgTable("applications", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  jobId: varchar("job_id").notNull().references(() => jobs.id),
+  userId: varchar("user_id").notNull().references(() => users.id),
+  coverLetter: text("cover_letter"),
+  cvUrl: varchar("cv_url"),
+  cvFileName: varchar("cv_file_name"),
+  status: applicationStatusEnum("status").default("submitted"),
+  notes: text("notes"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+// Saved jobs
+export const savedJobs = pgTable("saved_jobs", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id),
+  jobId: varchar("job_id").notNull().references(() => jobs.id),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
+// Relations
+export const usersRelations = relations(users, ({ one, many }) => ({
+  company: one(companies, {
+    fields: [users.id],
+    references: [companies.userId],
+  }),
+  jobSeekerProfile: one(jobSeekerProfiles, {
+    fields: [users.id],
+    references: [jobSeekerProfiles.userId],
+  }),
+  applications: many(applications),
+  savedJobs: many(savedJobs),
+}));
+
+export const companiesRelations = relations(companies, ({ one, many }) => ({
+  user: one(users, {
+    fields: [companies.userId],
+    references: [users.id],
+  }),
+  jobs: many(jobs),
+}));
+
+export const jobSeekerProfilesRelations = relations(jobSeekerProfiles, ({ one }) => ({
+  user: one(users, {
+    fields: [jobSeekerProfiles.userId],
+    references: [users.id],
+  }),
+}));
+
+export const jobsRelations = relations(jobs, ({ one, many }) => ({
+  company: one(companies, {
+    fields: [jobs.companyId],
+    references: [companies.id],
+  }),
+  applications: many(applications),
+  savedJobs: many(savedJobs),
+}));
+
+export const applicationsRelations = relations(applications, ({ one }) => ({
+  job: one(jobs, {
+    fields: [applications.jobId],
+    references: [jobs.id],
+  }),
+  user: one(users, {
+    fields: [applications.userId],
+    references: [users.id],
+  }),
+}));
+
+export const savedJobsRelations = relations(savedJobs, ({ one }) => ({
+  user: one(users, {
+    fields: [savedJobs.userId],
+    references: [users.id],
+  }),
+  job: one(jobs, {
+    fields: [savedJobs.jobId],
+    references: [jobs.id],
+  }),
+}));
+
+// Insert schemas
+export const insertUserSchema = createInsertSchema(users).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertCompanySchema = createInsertSchema(companies).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertJobSeekerProfileSchema = createInsertSchema(jobSeekerProfiles).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertJobSchema = createInsertSchema(jobs).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertApplicationSchema = createInsertSchema(applications).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertSavedJobSchema = createInsertSchema(savedJobs).omit({ id: true, createdAt: true });
+
+// Types
+export type UpsertUser = typeof users.$inferInsert;
 export type User = typeof users.$inferSelect;
+export type InsertCompany = z.infer<typeof insertCompanySchema>;
+export type Company = typeof companies.$inferSelect;
+export type InsertJobSeekerProfile = z.infer<typeof insertJobSeekerProfileSchema>;
+export type JobSeekerProfile = typeof jobSeekerProfiles.$inferSelect;
+export type InsertJob = z.infer<typeof insertJobSchema>;
+export type Job = typeof jobs.$inferSelect;
+export type InsertApplication = z.infer<typeof insertApplicationSchema>;
+export type Application = typeof applications.$inferSelect;
+export type InsertSavedJob = z.infer<typeof insertSavedJobSchema>;
+export type SavedJob = typeof savedJobs.$inferSelect;
+
+// Extended types for frontend use
+export type JobWithCompany = Job & { company: Company };
+export type ApplicationWithJob = Application & { job: JobWithCompany };
+export type ApplicationWithUser = Application & { user: User; jobSeekerProfile?: JobSeekerProfile };
+
+// Vessel types constant
+export const VESSEL_TYPES = [
+  "Tanker",
+  "Container Ship",
+  "Bulk Carrier",
+  "Cruise Ship",
+  "Offshore",
+  "Yacht",
+  "Cargo Ship",
+  "LNG Carrier",
+  "Passenger Ferry",
+  "Tugboat",
+  "Research Vessel",
+  "Fishing Vessel",
+] as const;
+
+// Maritime ranks/positions constant
+export const MARITIME_RANKS = [
+  "Captain",
+  "Chief Officer",
+  "Second Officer",
+  "Third Officer",
+  "Deck Cadet",
+  "Chief Engineer",
+  "Second Engineer",
+  "Third Engineer",
+  "Fourth Engineer",
+  "Engine Cadet",
+  "Electrical Officer",
+  "Bosun",
+  "Able Seaman",
+  "Ordinary Seaman",
+  "Fitter",
+  "Oiler",
+  "Wiper",
+  "Chief Cook",
+  "Steward",
+  "Messman",
+] as const;
+
+// Certifications constant
+export const CERTIFICATIONS = [
+  "STCW",
+  "COC",
+  "GMDSS",
+  "Medical Certificate",
+  "Passport",
+  "Seaman's Book",
+  "Basic Safety Training",
+  "Advanced Fire Fighting",
+  "Medical First Aid",
+  "Survival Craft",
+  "Ship Security Officer",
+  "Tanker Familiarization",
+  "Oil Tanker Training",
+  "Chemical Tanker Training",
+  "LNG Tanker Training",
+  "Dynamic Positioning",
+] as const;
