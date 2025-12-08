@@ -2,7 +2,7 @@ import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { setupAuth, isAuthenticated } from "./replitAuth";
-import { ObjectStorageService, ObjectNotFoundError } from "./objectStorage";
+import { ObjectStorageService, ObjectNotFoundError, ObjectStorageNotConfiguredError } from "./objectStorage";
 import { ObjectPermission } from "./objectAcl";
 import { insertJobSchema, insertCompanySchema, insertJobSeekerProfileSchema, insertApplicationSchema } from "@shared/schema";
 import { z } from "zod";
@@ -10,6 +10,30 @@ import { z } from "zod";
 const roleSchema = z.object({
   role: z.enum(["employer", "jobseeker"]),
 });
+
+async function getUserRole(userId: string): Promise<string | null> {
+  const user = await storage.getUser(userId);
+  return user?.role || null;
+}
+
+function requireRole(role: "employer" | "jobseeker") {
+  return async (req: any, res: any, next: any) => {
+    try {
+      const userId = req.user?.claims?.sub;
+      if (!userId) {
+        return res.status(401).json({ message: "Unauthorized" });
+      }
+      const userRole = await getUserRole(userId);
+      if (userRole !== role) {
+        return res.status(403).json({ message: "Access denied" });
+      }
+      next();
+    } catch (error) {
+      console.error("Error checking role:", error);
+      res.status(500).json({ message: "Failed to verify role" });
+    }
+  };
+}
 
 const companyCreateSchema = insertCompanySchema.omit({ userId: true });
 const companyUpdateSchema = companyCreateSchema.partial();
@@ -113,7 +137,7 @@ export async function registerRoutes(
     }
   });
 
-  app.post("/api/company", isAuthenticated, async (req: any, res) => {
+  app.post("/api/company", isAuthenticated, requireRole("employer"), async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
       const existing = await storage.getCompanyByUserId(userId);
@@ -133,7 +157,7 @@ export async function registerRoutes(
     }
   });
 
-  app.put("/api/company", isAuthenticated, async (req: any, res) => {
+  app.put("/api/company", isAuthenticated, requireRole("employer"), async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
       const existing = await storage.getCompanyByUserId(userId);
@@ -205,7 +229,7 @@ export async function registerRoutes(
     }
   });
 
-  app.post("/api/jobs", isAuthenticated, async (req: any, res) => {
+  app.post("/api/jobs", isAuthenticated, requireRole("employer"), async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
       const company = await storage.getCompanyByUserId(userId);
@@ -225,7 +249,7 @@ export async function registerRoutes(
     }
   });
 
-  app.put("/api/jobs/:id", isAuthenticated, async (req: any, res) => {
+  app.put("/api/jobs/:id", isAuthenticated, requireRole("employer"), async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
       const company = await storage.getCompanyByUserId(userId);
@@ -248,7 +272,7 @@ export async function registerRoutes(
     }
   });
 
-  app.delete("/api/jobs/:id", isAuthenticated, async (req: any, res) => {
+  app.delete("/api/jobs/:id", isAuthenticated, requireRole("employer"), async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
       const company = await storage.getCompanyByUserId(userId);
@@ -268,7 +292,7 @@ export async function registerRoutes(
   });
 
   // Employer routes
-  app.get("/api/employer/jobs", isAuthenticated, async (req: any, res) => {
+  app.get("/api/employer/jobs", isAuthenticated, requireRole("employer"), async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
       const company = await storage.getCompanyByUserId(userId);
@@ -283,7 +307,7 @@ export async function registerRoutes(
     }
   });
 
-  app.get("/api/employer/applications", isAuthenticated, async (req: any, res) => {
+  app.get("/api/employer/applications", isAuthenticated, requireRole("employer"), async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
       const company = await storage.getCompanyByUserId(userId);
@@ -298,7 +322,7 @@ export async function registerRoutes(
     }
   });
 
-  app.get("/api/employer/applications/recent", isAuthenticated, async (req: any, res) => {
+  app.get("/api/employer/applications/recent", isAuthenticated, requireRole("employer"), async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
       const company = await storage.getCompanyByUserId(userId);
@@ -353,7 +377,7 @@ export async function registerRoutes(
     }
   });
 
-  app.patch("/api/applications/:id/status", isAuthenticated, async (req: any, res) => {
+  app.patch("/api/applications/:id/status", isAuthenticated, requireRole("employer"), async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
       const company = await storage.getCompanyByUserId(userId);
@@ -435,6 +459,9 @@ export async function registerRoutes(
       res.json({ uploadURL });
     } catch (error) {
       console.error("Error getting upload URL:", error);
+      if (error instanceof ObjectStorageNotConfiguredError) {
+        return res.status(503).json({ message: "File storage is not currently available. Please try again later." });
+      }
       res.status(500).json({ message: "Failed to get upload URL" });
     }
   });
@@ -458,6 +485,9 @@ export async function registerRoutes(
       res.json(profile);
     } catch (error) {
       console.error("Error updating CV:", error);
+      if (error instanceof ObjectStorageNotConfiguredError) {
+        return res.status(503).json({ message: "File storage is not currently available. Please try again later." });
+      }
       res.status(500).json({ message: "Failed to update CV" });
     }
   });
@@ -480,6 +510,9 @@ export async function registerRoutes(
       console.error("Error accessing object:", error);
       if (error instanceof ObjectNotFoundError) {
         return res.sendStatus(404);
+      }
+      if (error instanceof ObjectStorageNotConfiguredError) {
+        return res.status(503).json({ message: "File storage is not currently available" });
       }
       return res.sendStatus(500);
     }

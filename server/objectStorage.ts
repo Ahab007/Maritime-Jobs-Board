@@ -37,8 +37,22 @@ export class ObjectNotFoundError extends Error {
   }
 }
 
+export class ObjectStorageNotConfiguredError extends Error {
+  constructor() {
+    super("Object storage is not configured. Please set up object storage in the Replit workspace.");
+    this.name = "ObjectStorageNotConfiguredError";
+    Object.setPrototypeOf(this, ObjectStorageNotConfiguredError.prototype);
+  }
+}
+
 export class ObjectStorageService {
   constructor() {}
+
+  isConfigured(): boolean {
+    const publicPaths = process.env.PUBLIC_OBJECT_SEARCH_PATHS || "";
+    const privateDir = process.env.PRIVATE_OBJECT_DIR || "";
+    return publicPaths.trim().length > 0 && privateDir.trim().length > 0;
+  }
 
   getPublicObjectSearchPaths(): Array<string> {
     const pathsStr = process.env.PUBLIC_OBJECT_SEARCH_PATHS || "";
@@ -50,28 +64,19 @@ export class ObjectStorageService {
           .filter((path) => path.length > 0)
       )
     );
-    if (paths.length === 0) {
-      throw new Error(
-        "PUBLIC_OBJECT_SEARCH_PATHS not set. Create a bucket in 'Object Storage' " +
-          "tool and set PUBLIC_OBJECT_SEARCH_PATHS env var (comma-separated paths)."
-      );
-    }
     return paths;
   }
 
   getPrivateObjectDir(): string {
-    const dir = process.env.PRIVATE_OBJECT_DIR || "";
-    if (!dir) {
-      throw new Error(
-        "PRIVATE_OBJECT_DIR not set. Create a bucket in 'Object Storage' " +
-          "tool and set PRIVATE_OBJECT_DIR env var."
-      );
-    }
-    return dir;
+    return process.env.PRIVATE_OBJECT_DIR || "";
   }
 
   async searchPublicObject(filePath: string): Promise<File | null> {
-    for (const searchPath of this.getPublicObjectSearchPaths()) {
+    const searchPaths = this.getPublicObjectSearchPaths();
+    if (searchPaths.length === 0) {
+      return null;
+    }
+    for (const searchPath of searchPaths) {
       const fullPath = `${searchPath}/${filePath}`;
       const { bucketName, objectName } = parseObjectPath(fullPath);
       const bucket = objectStorageClient.bucket(bucketName);
@@ -114,10 +119,7 @@ export class ObjectStorageService {
   async getObjectEntityUploadURL(): Promise<string> {
     const privateObjectDir = this.getPrivateObjectDir();
     if (!privateObjectDir) {
-      throw new Error(
-        "PRIVATE_OBJECT_DIR not set. Create a bucket in 'Object Storage' " +
-          "tool and set PRIVATE_OBJECT_DIR env var."
-      );
+      throw new ObjectStorageNotConfiguredError();
     }
 
     const objectId = randomUUID();
@@ -142,8 +144,12 @@ export class ObjectStorageService {
       throw new ObjectNotFoundError();
     }
 
-    const entityId = parts.slice(1).join("/");
     let entityDir = this.getPrivateObjectDir();
+    if (!entityDir) {
+      throw new ObjectStorageNotConfiguredError();
+    }
+    
+    const entityId = parts.slice(1).join("/");
     if (!entityDir.endsWith("/")) {
       entityDir = `${entityDir}/`;
     }
@@ -167,6 +173,9 @@ export class ObjectStorageService {
     const rawObjectPath = url.pathname;
 
     let objectEntityDir = this.getPrivateObjectDir();
+    if (!objectEntityDir) {
+      return rawPath;
+    }
     if (!objectEntityDir.endsWith("/")) {
       objectEntityDir = `${objectEntityDir}/`;
     }
