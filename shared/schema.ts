@@ -170,6 +170,25 @@ export const jobViews = pgTable("job_views", {
   viewedAt: timestamp("viewed_at").defaultNow(),
 });
 
+// Conversations for direct messaging
+export const conversations = pgTable("conversations", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  participantOneId: varchar("participant_one_id").notNull().references(() => users.id),
+  participantTwoId: varchar("participant_two_id").notNull().references(() => users.id),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+});
+
+// Messages within conversations
+export const messages = pgTable("messages", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  conversationId: varchar("conversation_id").notNull().references(() => conversations.id),
+  senderId: varchar("sender_id").notNull().references(() => users.id),
+  content: text("content").notNull(),
+  sentAt: timestamp("sent_at").defaultNow(),
+  readAt: timestamp("read_at"),
+});
+
 // Relations
 export const usersRelations = relations(users, ({ one, many }) => ({
   company: one(companies, {
@@ -184,6 +203,32 @@ export const usersRelations = relations(users, ({ one, many }) => ({
   savedJobs: many(savedJobs),
   cvs: many(userCvs),
   savedSearches: many(savedSearches),
+  sentMessages: many(messages),
+}));
+
+export const conversationsRelations = relations(conversations, ({ one, many }) => ({
+  participantOne: one(users, {
+    fields: [conversations.participantOneId],
+    references: [users.id],
+    relationName: "participantOne",
+  }),
+  participantTwo: one(users, {
+    fields: [conversations.participantTwoId],
+    references: [users.id],
+    relationName: "participantTwo",
+  }),
+  messages: many(messages),
+}));
+
+export const messagesRelations = relations(messages, ({ one }) => ({
+  conversation: one(conversations, {
+    fields: [messages.conversationId],
+    references: [conversations.id],
+  }),
+  sender: one(users, {
+    fields: [messages.senderId],
+    references: [users.id],
+  }),
 }));
 
 export const savedSearchesRelations = relations(savedSearches, ({ one }) => ({
@@ -264,6 +309,8 @@ export const insertSavedJobSchema = createInsertSchema(savedJobs).omit({ id: tru
 export const insertUserCvSchema = createInsertSchema(userCvs).omit({ id: true, createdAt: true });
 export const insertSavedSearchSchema = createInsertSchema(savedSearches).omit({ id: true, createdAt: true, lastAlertSent: true });
 export const insertJobViewSchema = createInsertSchema(jobViews).omit({ id: true, viewedAt: true });
+export const insertConversationSchema = createInsertSchema(conversations).omit({ id: true, createdAt: true, updatedAt: true });
+export const insertMessageSchema = createInsertSchema(messages).omit({ id: true, sentAt: true, readAt: true });
 
 // Types
 export type UpsertUser = typeof users.$inferInsert;
@@ -284,6 +331,10 @@ export type InsertSavedSearch = z.infer<typeof insertSavedSearchSchema>;
 export type SavedSearch = typeof savedSearches.$inferSelect;
 export type InsertJobView = z.infer<typeof insertJobViewSchema>;
 export type JobView = typeof jobViews.$inferSelect;
+export type InsertConversation = z.infer<typeof insertConversationSchema>;
+export type Conversation = typeof conversations.$inferSelect;
+export type InsertMessage = z.infer<typeof insertMessageSchema>;
+export type Message = typeof messages.$inferSelect;
 
 // Analytics types
 export type JobAnalytics = {
@@ -306,6 +357,12 @@ export type AnalyticsData = {
 export type JobWithCompany = Job & { company: Company };
 export type ApplicationWithJob = Application & { job: JobWithCompany };
 export type ApplicationWithUser = Application & { user: User; jobSeekerProfile?: JobSeekerProfile };
+export type MessageWithSender = Message & { sender: User };
+export type ConversationWithParticipant = Conversation & { 
+  otherParticipant: User; 
+  lastMessage?: Message;
+  unreadCount: number;
+};
 
 // Vessel types constant
 export const VESSEL_TYPES = [

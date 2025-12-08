@@ -8,6 +8,8 @@ import {
   userCvs,
   savedSearches,
   jobViews,
+  conversations,
+  messages,
   type User,
   type UpsertUser,
   type Company,
@@ -29,9 +31,15 @@ import {
   type ApplicationWithUser,
   type AnalyticsData,
   type JobView,
+  type Conversation,
+  type InsertConversation,
+  type Message,
+  type InsertMessage,
+  type ConversationWithParticipant,
+  type MessageWithSender,
 } from "@shared/schema";
 import { db } from "./db";
-import { eq, and, desc, ilike, or, inArray } from "drizzle-orm";
+import { eq, and, desc, ilike, or, inArray, sql, isNull, ne } from "drizzle-orm";
 
 export interface IStorage {
   getUser(id: string): Promise<User | undefined>;
@@ -86,6 +94,15 @@ export interface IStorage {
 
   recordJobView(jobId: string, viewerUserId?: string): Promise<JobView>;
   getAnalyticsByCompanyId(companyId: string): Promise<AnalyticsData>;
+
+  getConversationsByUserId(userId: string): Promise<ConversationWithParticipant[]>;
+  getConversationById(id: string): Promise<Conversation | undefined>;
+  getOrCreateConversation(userOneId: string, userTwoId: string): Promise<Conversation>;
+  getMessagesByConversationId(conversationId: string): Promise<MessageWithSender[]>;
+  createMessage(message: InsertMessage): Promise<Message>;
+  markMessageAsRead(id: string): Promise<Message | undefined>;
+  markConversationMessagesAsRead(conversationId: string, userId: string): Promise<void>;
+  getUnreadMessageCount(userId: string): Promise<number>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -762,6 +779,174 @@ export class DatabaseStorage implements IStorage {
       viewsByDay,
       applicationsByDay,
     };
+  }
+
+  async getConversationsByUserId(userId: string): Promise<ConversationWithParticipant[]> {
+    const allConversations = await db
+      .select()
+      .from(conversations)
+      .where(
+        or(
+          eq(conversations.participantOneId, userId),
+          eq(conversations.participantTwoId, userId)
+        )
+      )
+      .orderBy(desc(conversations.updatedAt));
+
+    const result: ConversationWithParticipant[] = [];
+
+    for (const conv of allConversations) {
+      const otherUserId = conv.participantOneId === userId ? conv.participantTwoId : conv.participantOneId;
+      const [otherUser] = await db.select().from(users).where(eq(users.id, otherUserId));
+      
+      if (!otherUser) continue;
+
+      const [lastMessage] = await db
+        .select()
+        .from(messages)
+        .where(eq(messages.conversationId, conv.id))
+        .orderBy(desc(messages.sentAt))
+        .limit(1);
+
+      const unreadMessages = await db
+        .select()
+        .from(messages)
+        .where(
+          and(
+            eq(messages.conversationId, conv.id),
+            ne(messages.senderId, userId),
+            isNull(messages.readAt)
+          )
+        );
+
+      result.push({
+        ...conv,
+        otherParticipant: otherUser,
+        lastMessage: lastMessage || undefined,
+        unreadCount: unreadMessages.length,
+      });
+    }
+
+    return result;
+  }
+
+  async getConversationById(id: string): Promise<Conversation | undefined> {
+    const [conversation] = await db
+      .select()
+      .from(conversations)
+      .where(eq(conversations.id, id));
+    return conversation;
+  }
+
+  async getOrCreateConversation(userOneId: string, userTwoId: string): Promise<Conversation> {
+    const existing = await db
+      .select()
+      .from(conversations)
+      .where(
+        or(
+          and(
+            eq(conversations.participantOneId, userOneId),
+            eq(conversations.participantTwoId, userTwoId)
+          ),
+          and(
+            eq(conversations.participantOneId, userTwoId),
+            eq(conversations.participantTwoId, userOneId)
+          )
+        )
+      );
+
+    if (existing.length > 0) {
+      return existing[0];
+    }
+
+    const [conversation] = await db
+      .insert(conversations)
+      .values({ participantOneId: userOneId, participantTwoId: userTwoId })
+      .returning();
+    return conversation;
+  }
+
+  async getMessagesByConversationId(conversationId: string): Promise<MessageWithSender[]> {
+    const result = await db
+      .select({
+        id: messages.id,
+        conversationId: messages.conversationId,
+        senderId: messages.senderId,
+        content: messages.content,
+        sentAt: messages.sentAt,
+        readAt: messages.readAt,
+        sender: users,
+      })
+      .from(messages)
+      .innerJoin(users, eq(messages.senderId, users.id))
+      .where(eq(messages.conversationId, conversationId))
+      .orderBy(messages.sentAt);
+
+    return result as MessageWithSender[];
+  }
+
+  async createMessage(messageData: InsertMessage): Promise<Message> {
+    const [message] = await db
+      .insert(messages)
+      .values(messageData)
+      .returning();
+
+    await db
+      .update(conversations)
+      .set({ updatedAt: new Date() })
+      .where(eq(conversations.id, messageData.conversationId));
+
+    return message;
+  }
+
+  async markMessageAsRead(id: string): Promise<Message | undefined> {
+    const [message] = await db
+      .update(messages)
+      .set({ readAt: new Date() })
+      .where(eq(messages.id, id))
+      .returning();
+    return message;
+  }
+
+  async markConversationMessagesAsRead(conversationId: string, userId: string): Promise<void> {
+    await db
+      .update(messages)
+      .set({ readAt: new Date() })
+      .where(
+        and(
+          eq(messages.conversationId, conversationId),
+          ne(messages.senderId, userId),
+          isNull(messages.readAt)
+        )
+      );
+  }
+
+  async getUnreadMessageCount(userId: string): Promise<number> {
+    const userConversations = await db
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(
+        or(
+          eq(conversations.participantOneId, userId),
+          eq(conversations.participantTwoId, userId)
+        )
+      );
+
+    if (userConversations.length === 0) return 0;
+
+    const conversationIds = userConversations.map(c => c.id);
+    const unreadMessages = await db
+      .select()
+      .from(messages)
+      .where(
+        and(
+          inArray(messages.conversationId, conversationIds),
+          ne(messages.senderId, userId),
+          isNull(messages.readAt)
+        )
+      );
+
+    return unreadMessages.length;
   }
 }
 

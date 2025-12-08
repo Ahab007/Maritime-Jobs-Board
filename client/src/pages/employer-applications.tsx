@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 import {
   ArrowLeft,
   Users,
@@ -15,6 +15,7 @@ import {
   Phone,
   Loader2,
   Filter,
+  MessageSquare,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -64,6 +65,7 @@ const statusOptions = [
 export default function EmployerApplications() {
   const { user, isAuthenticated, isLoading: authLoading } = useAuth();
   const { toast } = useToast();
+  const [, setLocation] = useLocation();
   const [selectedJob, setSelectedJob] = useState<string>("all");
   const [selectedApplication, setSelectedApplication] = useState<ApplicationWithUser | null>(null);
 
@@ -125,6 +127,32 @@ export default function EmployerApplications() {
       });
     },
   });
+
+  const createConversation = useMutation({
+    mutationFn: async (participantId: string) => {
+      const response = await apiRequest("POST", "/api/conversations", { participantId });
+      return response.json();
+    },
+    onSuccess: (data) => {
+      toast({
+        title: "Conversation Started",
+        description: "Redirecting to messages...",
+      });
+      setSelectedApplication(null);
+      setLocation(`/messages?conversation=${data.id}`);
+    },
+    onError: () => {
+      toast({
+        title: "Error",
+        description: "Failed to start conversation. Please try again.",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const handleMessage = (userId: string) => {
+    createConversation.mutate(userId);
+  };
 
   const filteredApplications = applications?.filter((app) => {
     if (selectedJob === "all") return true;
@@ -234,6 +262,8 @@ export default function EmployerApplications() {
             updateStatus.mutate({ applicationId: selectedApplication.id, status });
           }
         }}
+        onMessage={handleMessage}
+        isMessagePending={createConversation.isPending}
       />
     </div>
   );
@@ -360,10 +390,14 @@ function ApplicationDetailDialog({
   application,
   onClose,
   onUpdateStatus,
+  onMessage,
+  isMessagePending,
 }: {
   application: ApplicationWithUser | null;
   onClose: () => void;
   onUpdateStatus: (status: string) => void;
+  onMessage: (userId: string) => void;
+  isMessagePending?: boolean;
 }) {
   if (!application) return null;
 
@@ -454,7 +488,7 @@ function ApplicationDetailDialog({
               <h4 className="font-medium mb-2">Vessel Experience</h4>
               <div className="flex flex-wrap gap-2">
                 {profile.vesselTypes.map((type) => (
-                  <Badge key={type} variant="secondary" size="sm">
+                  <Badge key={type} variant="secondary">
                     {type}
                   </Badge>
                 ))}
@@ -467,7 +501,7 @@ function ApplicationDetailDialog({
               <h4 className="font-medium mb-2">Certifications</h4>
               <div className="flex flex-wrap gap-2">
                 {profile.certifications.map((cert) => (
-                  <Badge key={cert} variant="outline" size="sm">
+                  <Badge key={cert} variant="outline">
                     {cert}
                   </Badge>
                 ))}
@@ -524,6 +558,19 @@ function ApplicationDetailDialog({
             </Select>
 
             <div className="flex gap-2">
+              <Button
+                variant="outline"
+                onClick={() => application.userId && onMessage(application.userId)}
+                disabled={isMessagePending}
+                data-testid="button-message-applicant"
+              >
+                {isMessagePending ? (
+                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                ) : (
+                  <MessageSquare className="h-4 w-4 mr-2" />
+                )}
+                {isMessagePending ? "Starting..." : "Send Message"}
+              </Button>
               <Button
                 variant="outline"
                 onClick={() => onUpdateStatus("rejected")}
