@@ -18,6 +18,9 @@ import {
   Phone,
   Calendar,
   Loader2,
+  Star,
+  Trash2,
+  Plus,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -49,6 +52,7 @@ import {
   CERTIFICATIONS,
   insertJobSeekerProfileSchema,
   type JobSeekerProfile,
+  type UserCv,
 } from "@shared/schema";
 
 const profileFormSchema = insertJobSeekerProfileSchema.extend({
@@ -64,6 +68,7 @@ export default function Profile() {
   const [selectedCertifications, setSelectedCertifications] = useState<string[]>([]);
   const [selectedLocations, setSelectedLocations] = useState<string[]>([]);
   const [cvFile, setCvFile] = useState<File | null>(null);
+  const [cvTitle, setCvTitle] = useState("");
 
   useEffect(() => {
     if (!authLoading && !isAuthenticated) {
@@ -80,6 +85,11 @@ export default function Profile() {
 
   const { data: profile, isLoading: profileLoading } = useQuery<JobSeekerProfile>({
     queryKey: ["/api/profile"],
+    enabled: isAuthenticated,
+  });
+
+  const { data: userCvs = [], isLoading: cvsLoading } = useQuery<UserCv[]>({
+    queryKey: ["/api/cvs"],
     enabled: isAuthenticated,
   });
 
@@ -150,20 +160,30 @@ export default function Profile() {
   });
 
   const uploadCv = useMutation({
-    mutationFn: async (file: File) => {
-      const formData = new FormData();
-      formData.append("cv", file);
-      const response = await fetch("/api/profile/cv", {
-        method: "POST",
-        body: formData,
-        credentials: "include",
+    mutationFn: async ({ file, title }: { file: File; title: string }) => {
+      const uploadUrlRes = await apiRequest("POST", "/api/objects/upload");
+      const { uploadURL } = await uploadUrlRes.json();
+      
+      const uploadRes = await fetch(uploadURL, {
+        method: "PUT",
+        body: file,
+        headers: { "Content-Type": file.type },
       });
-      if (!response.ok) throw new Error("Failed to upload CV");
+      if (!uploadRes.ok) throw new Error("Failed to upload file");
+      
+      const cvUrl = uploadRes.url.split("?")[0];
+      
+      const response = await apiRequest("POST", "/api/cvs", {
+        title,
+        cvUrl,
+        cvFileName: file.name,
+      });
       return response.json();
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/profile"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/cvs"] });
       setCvFile(null);
+      setCvTitle("");
       toast({
         title: "CV Uploaded",
         description: "Your CV has been uploaded successfully.",
@@ -178,13 +198,61 @@ export default function Profile() {
     },
   });
 
+  const deleteCv = useMutation({
+    mutationFn: async (cvId: string) => {
+      const response = await apiRequest("DELETE", `/api/cvs/${cvId}`);
+      return response.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/cvs"] });
+      toast({
+        title: "CV Deleted",
+        description: "Your CV has been removed.",
+      });
+    },
+    onError: () => {
+      toast({
+        title: "Error",
+        description: "Failed to delete CV. Please try again.",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const setDefaultCv = useMutation({
+    mutationFn: async (cvId: string) => {
+      const response = await apiRequest("POST", `/api/cvs/${cvId}/default`);
+      return response.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/cvs"] });
+      toast({
+        title: "Default CV Updated",
+        description: "This CV will be used by default for applications.",
+      });
+    },
+    onError: () => {
+      toast({
+        title: "Error",
+        description: "Failed to set default CV. Please try again.",
+        variant: "destructive",
+      });
+    },
+  });
+
   const onSubmit = (data: ProfileFormValues) => {
     updateProfile.mutate(data);
   };
 
   const handleCvUpload = () => {
-    if (cvFile) {
-      uploadCv.mutate(cvFile);
+    if (cvFile && cvTitle.trim()) {
+      uploadCv.mutate({ file: cvFile, title: cvTitle.trim() });
+    } else if (cvFile && !cvTitle.trim()) {
+      toast({
+        title: "Title Required",
+        description: "Please enter a title for your CV.",
+        variant: "destructive",
+      });
     }
   };
 
@@ -552,73 +620,135 @@ export default function Profile() {
                   CV / Resume
                 </CardTitle>
                 <CardDescription>
-                  Upload your CV in PDF format (max 5MB)
+                  Manage multiple CVs for different job applications (PDF, DOC, or DOCX up to 5MB)
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
-                {profile?.cvUrl && (
-                  <div className="flex items-center gap-4 p-4 bg-muted/50 rounded-md">
-                    <FileText className="h-8 w-8 text-primary" />
-                    <div className="flex-1">
-                      <p className="font-medium">{profile.cvFileName || "Current CV"}</p>
-                      <a
-                        href={profile.cvUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-sm text-primary hover:underline"
-                        data-testid="link-view-cv"
-                      >
-                        View CV
-                      </a>
-                    </div>
+                {cvsLoading ? (
+                  <div className="flex items-center justify-center p-4">
+                    <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
                   </div>
-                )}
-
-                <div className="border-2 border-dashed border-muted-foreground/25 rounded-lg p-8 text-center">
-                  <Upload className="h-10 w-10 mx-auto text-muted-foreground mb-4" />
-                  <input
-                    type="file"
-                    accept=".pdf,.doc,.docx"
-                    className="hidden"
-                    id="cv-upload"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) setCvFile(file);
-                    }}
-                    data-testid="input-cv-upload"
-                  />
-                  <label htmlFor="cv-upload" className="cursor-pointer">
-                    <Button type="button" variant="outline" asChild>
-                      <span>
-                        {cvFile ? cvFile.name : "Choose File"}
-                      </span>
-                    </Button>
-                  </label>
-                  <p className="text-sm text-muted-foreground mt-2">
-                    PDF, DOC, or DOCX up to 5MB
+                ) : userCvs.length > 0 ? (
+                  <div className="space-y-2">
+                    {userCvs.map((cv) => (
+                      <div
+                        key={cv.id}
+                        className="flex items-center gap-3 p-3 bg-muted/50 rounded-md"
+                        data-testid={`cv-item-${cv.id}`}
+                      >
+                        <FileText className="h-5 w-5 text-muted-foreground flex-shrink-0" />
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <p className="font-medium truncate">{cv.title}</p>
+                            {cv.isDefault && (
+                              <Badge variant="secondary" className="flex-shrink-0">
+                                <Star className="h-3 w-3 mr-1" />
+                                Default
+                              </Badge>
+                            )}
+                          </div>
+                          <p className="text-sm text-muted-foreground truncate">{cv.cvFileName}</p>
+                        </div>
+                        <div className="flex items-center gap-1 flex-shrink-0">
+                          <Button type="button" variant="ghost" size="sm" asChild>
+                            <a
+                              href={cv.cvUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              data-testid={`link-view-cv-${cv.id}`}
+                            >
+                              View
+                            </a>
+                          </Button>
+                          {!cv.isDefault && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => setDefaultCv.mutate(cv.id)}
+                              disabled={setDefaultCv.isPending}
+                              title="Set as default"
+                              data-testid={`button-set-default-cv-${cv.id}`}
+                            >
+                              <Star className="h-4 w-4" />
+                            </Button>
+                          )}
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => deleteCv.mutate(cv.id)}
+                            disabled={deleteCv.isPending}
+                            title="Delete CV"
+                            data-testid={`button-delete-cv-${cv.id}`}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-sm text-muted-foreground text-center py-4">
+                    No CVs uploaded yet. Add your first CV below.
                   </p>
-                </div>
-
-                {cvFile && (
-                  <Button
-                    type="button"
-                    onClick={handleCvUpload}
-                    disabled={uploadCv.isPending}
-                    data-testid="button-upload-cv"
-                  >
-                    {uploadCv.isPending ? (
-                      <>
-                        <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                        Uploading...
-                      </>
-                    ) : (
-                      <>
-                        <Upload className="h-4 w-4 mr-2" />
-                        Upload CV
-                      </>
-                    )}
-                  </Button>
                 )}
+
+                <div className="border-t pt-4 space-y-3">
+                  <p className="text-sm font-medium">Upload New CV</p>
+                  <Input
+                    placeholder="CV title (e.g., Technical CV, Management Resume)"
+                    value={cvTitle}
+                    onChange={(e) => setCvTitle(e.target.value)}
+                    data-testid="input-cv-title"
+                  />
+                  <div className="border-2 border-dashed border-muted-foreground/25 rounded-lg p-6 text-center">
+                    <Upload className="h-8 w-8 mx-auto text-muted-foreground mb-3" />
+                    <input
+                      type="file"
+                      accept=".pdf,.doc,.docx"
+                      className="hidden"
+                      id="cv-upload"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) setCvFile(file);
+                      }}
+                      data-testid="input-cv-upload"
+                    />
+                    <label htmlFor="cv-upload" className="cursor-pointer">
+                      <Button type="button" variant="outline" asChild>
+                        <span>
+                          {cvFile ? cvFile.name : "Choose File"}
+                        </span>
+                      </Button>
+                    </label>
+                    <p className="text-xs text-muted-foreground mt-2">
+                      PDF, DOC, or DOCX up to 5MB
+                    </p>
+                  </div>
+
+                  {cvFile && (
+                    <Button
+                      type="button"
+                      onClick={handleCvUpload}
+                      disabled={uploadCv.isPending || !cvTitle.trim()}
+                      className="w-full"
+                      data-testid="button-upload-cv"
+                    >
+                      {uploadCv.isPending ? (
+                        <>
+                          <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                          Uploading...
+                        </>
+                      ) : (
+                        <>
+                          <Plus className="h-4 w-4 mr-2" />
+                          Add CV
+                        </>
+                      )}
+                    </Button>
+                  )}
+                </div>
               </CardContent>
             </Card>
 

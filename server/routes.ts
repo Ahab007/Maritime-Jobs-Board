@@ -65,6 +65,16 @@ const cvUpdateSchema = z.object({
   cvFileName: z.string(),
 });
 
+const userCvCreateSchema = z.object({
+  title: z.string().min(1, "Title is required"),
+  cvUrl: z.string().min(1, "CV URL is required"),
+  cvFileName: z.string().min(1, "CV filename is required"),
+});
+
+const userCvUpdateSchema = z.object({
+  title: z.string().min(1, "Title is required"),
+});
+
 const notificationSettingsSchema = z.object({
   emailNotifications: z.boolean().optional(),
   emailApplicationUpdates: z.boolean().optional(),
@@ -641,6 +651,108 @@ export async function registerRoutes(
     } catch (error) {
       console.error("Error fetching public object:", error);
       return res.status(500).json({ error: "Internal server error" });
+    }
+  });
+
+  // Multi-CV routes
+  app.get("/api/cvs", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const cvs = await storage.getCvsByUserId(userId);
+      res.json(cvs);
+    } catch (error) {
+      console.error("Error fetching CVs:", error);
+      res.status(500).json({ message: "Failed to fetch CVs" });
+    }
+  });
+
+  app.post("/api/cvs", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const parsed = userCvCreateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Invalid CV data", errors: parsed.error.flatten() });
+      }
+      const { title, cvUrl, cvFileName } = parsed.data;
+
+      const objectStorageService = new ObjectStorageService();
+      const objectPath = await objectStorageService.trySetObjectEntityAclPolicy(cvUrl, {
+        owner: userId,
+        visibility: "private",
+      });
+
+      const cv = await storage.createCv({
+        userId,
+        title,
+        cvUrl: objectPath,
+        cvFileName,
+      });
+      res.json(cv);
+    } catch (error) {
+      console.error("Error creating CV:", error);
+      if (error instanceof ObjectStorageNotConfiguredError) {
+        return res.status(503).json({ message: "File storage is not currently available. Please try again later." });
+      }
+      res.status(500).json({ message: "Failed to create CV" });
+    }
+  });
+
+  app.put("/api/cvs/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const cvId = req.params.id;
+
+      const existingCv = await storage.getCvById(cvId);
+      if (!existingCv || existingCv.userId !== userId) {
+        return res.status(404).json({ message: "CV not found" });
+      }
+
+      const parsed = userCvUpdateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Invalid CV data", errors: parsed.error.flatten() });
+      }
+
+      const cv = await storage.updateCv(cvId, { title: parsed.data.title });
+      res.json(cv);
+    } catch (error) {
+      console.error("Error updating CV:", error);
+      res.status(500).json({ message: "Failed to update CV" });
+    }
+  });
+
+  app.delete("/api/cvs/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const cvId = req.params.id;
+
+      const existingCv = await storage.getCvById(cvId);
+      if (!existingCv || existingCv.userId !== userId) {
+        return res.status(404).json({ message: "CV not found" });
+      }
+
+      await storage.deleteCv(cvId);
+      res.json({ success: true });
+    } catch (error) {
+      console.error("Error deleting CV:", error);
+      res.status(500).json({ message: "Failed to delete CV" });
+    }
+  });
+
+  app.post("/api/cvs/:id/default", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const cvId = req.params.id;
+
+      const existingCv = await storage.getCvById(cvId);
+      if (!existingCv || existingCv.userId !== userId) {
+        return res.status(404).json({ message: "CV not found" });
+      }
+
+      const cv = await storage.setDefaultCv(userId, cvId);
+      res.json(cv);
+    } catch (error) {
+      console.error("Error setting default CV:", error);
+      res.status(500).json({ message: "Failed to set default CV" });
     }
   });
 

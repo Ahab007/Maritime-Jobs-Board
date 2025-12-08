@@ -5,6 +5,7 @@ import {
   jobs,
   applications,
   savedJobs,
+  userCvs,
   type User,
   type UpsertUser,
   type Company,
@@ -17,6 +18,8 @@ import {
   type InsertApplication,
   type SavedJob,
   type InsertSavedJob,
+  type UserCv,
+  type InsertUserCv,
   type JobWithCompany,
   type ApplicationWithJob,
   type ApplicationWithUser,
@@ -58,6 +61,14 @@ export interface IStorage {
   createSavedJob(savedJob: InsertSavedJob): Promise<SavedJob>;
   deleteSavedJob(userId: string, jobId: string): Promise<boolean>;
   isSavedJob(userId: string, jobId: string): Promise<boolean>;
+
+  getCvsByUserId(userId: string): Promise<UserCv[]>;
+  getCvById(id: string): Promise<UserCv | undefined>;
+  createCv(cv: InsertUserCv): Promise<UserCv>;
+  updateCv(id: string, cv: Partial<InsertUserCv>): Promise<UserCv | undefined>;
+  deleteCv(id: string): Promise<boolean>;
+  setDefaultCv(userId: string, cvId: string): Promise<UserCv | undefined>;
+  getDefaultCv(userId: string): Promise<UserCv | undefined>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -509,6 +520,78 @@ export class DatabaseStorage implements IStorage {
       .from(savedJobs)
       .where(and(eq(savedJobs.userId, userId), eq(savedJobs.jobId, jobId)));
     return !!result;
+  }
+
+  async getCvsByUserId(userId: string): Promise<UserCv[]> {
+    return db
+      .select()
+      .from(userCvs)
+      .where(eq(userCvs.userId, userId))
+      .orderBy(desc(userCvs.createdAt));
+  }
+
+  async getCvById(id: string): Promise<UserCv | undefined> {
+    const [cv] = await db.select().from(userCvs).where(eq(userCvs.id, id));
+    return cv;
+  }
+
+  async createCv(cvData: InsertUserCv): Promise<UserCv> {
+    const existingCvs = await this.getCvsByUserId(cvData.userId);
+    const isFirstCv = existingCvs.length === 0;
+    const [cv] = await db
+      .insert(userCvs)
+      .values({ ...cvData, isDefault: isFirstCv ? true : cvData.isDefault })
+      .returning();
+    return cv;
+  }
+
+  async updateCv(id: string, cvData: Partial<InsertUserCv>): Promise<UserCv | undefined> {
+    const [cv] = await db
+      .update(userCvs)
+      .set(cvData)
+      .where(eq(userCvs.id, id))
+      .returning();
+    return cv;
+  }
+
+  async deleteCv(id: string): Promise<boolean> {
+    const cv = await this.getCvById(id);
+    if (!cv) return false;
+    
+    await db.delete(userCvs).where(eq(userCvs.id, id));
+    
+    if (cv.isDefault) {
+      const remainingCvs = await this.getCvsByUserId(cv.userId);
+      if (remainingCvs.length > 0) {
+        await db
+          .update(userCvs)
+          .set({ isDefault: true })
+          .where(eq(userCvs.id, remainingCvs[0].id));
+      }
+    }
+    return true;
+  }
+
+  async setDefaultCv(userId: string, cvId: string): Promise<UserCv | undefined> {
+    await db
+      .update(userCvs)
+      .set({ isDefault: false })
+      .where(eq(userCvs.userId, userId));
+    
+    const [cv] = await db
+      .update(userCvs)
+      .set({ isDefault: true })
+      .where(and(eq(userCvs.id, cvId), eq(userCvs.userId, userId)))
+      .returning();
+    return cv;
+  }
+
+  async getDefaultCv(userId: string): Promise<UserCv | undefined> {
+    const [cv] = await db
+      .select()
+      .from(userCvs)
+      .where(and(eq(userCvs.userId, userId), eq(userCvs.isDefault, true)));
+    return cv;
   }
 }
 

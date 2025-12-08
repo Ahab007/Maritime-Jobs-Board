@@ -133,6 +133,17 @@ export const savedJobs = pgTable("saved_jobs", {
   createdAt: timestamp("created_at").defaultNow(),
 });
 
+// User CVs (multiple CVs per user)
+export const userCvs = pgTable("user_cvs", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id),
+  title: varchar("title").notNull(),
+  cvUrl: varchar("cv_url").notNull(),
+  cvFileName: varchar("cv_file_name").notNull(),
+  isDefault: boolean("is_default").default(false),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
 // Relations
 export const usersRelations = relations(users, ({ one, many }) => ({
   company: one(companies, {
@@ -145,6 +156,14 @@ export const usersRelations = relations(users, ({ one, many }) => ({
   }),
   applications: many(applications),
   savedJobs: many(savedJobs),
+  cvs: many(userCvs),
+}));
+
+export const userCvsRelations = relations(userCvs, ({ one }) => ({
+  user: one(users, {
+    fields: [userCvs.userId],
+    references: [users.id],
+  }),
 }));
 
 export const companiesRelations = relations(companies, ({ one, many }) => ({
@@ -200,6 +219,7 @@ export const insertJobSeekerProfileSchema = createInsertSchema(jobSeekerProfiles
 export const insertJobSchema = createInsertSchema(jobs).omit({ id: true, createdAt: true, updatedAt: true });
 export const insertApplicationSchema = createInsertSchema(applications).omit({ id: true, createdAt: true, updatedAt: true });
 export const insertSavedJobSchema = createInsertSchema(savedJobs).omit({ id: true, createdAt: true });
+export const insertUserCvSchema = createInsertSchema(userCvs).omit({ id: true, createdAt: true });
 
 // Types
 export type UpsertUser = typeof users.$inferInsert;
@@ -214,6 +234,8 @@ export type InsertApplication = z.infer<typeof insertApplicationSchema>;
 export type Application = typeof applications.$inferSelect;
 export type InsertSavedJob = z.infer<typeof insertSavedJobSchema>;
 export type SavedJob = typeof savedJobs.$inferSelect;
+export type InsertUserCv = z.infer<typeof insertUserCvSchema>;
+export type UserCv = typeof userCvs.$inferSelect;
 
 // Extended types for frontend use
 export type JobWithCompany = Job & { company: Company };
