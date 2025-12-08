@@ -6,6 +6,7 @@ import {
   applications,
   savedJobs,
   userCvs,
+  savedSearches,
   type User,
   type UpsertUser,
   type Company,
@@ -20,6 +21,8 @@ import {
   type InsertSavedJob,
   type UserCv,
   type InsertUserCv,
+  type SavedSearch,
+  type InsertSavedSearch,
   type JobWithCompany,
   type ApplicationWithJob,
   type ApplicationWithUser,
@@ -69,6 +72,14 @@ export interface IStorage {
   deleteCv(id: string): Promise<boolean>;
   setDefaultCv(userId: string, cvId: string): Promise<UserCv | undefined>;
   getDefaultCv(userId: string): Promise<UserCv | undefined>;
+
+  getSavedSearchesByUserId(userId: string): Promise<SavedSearch[]>;
+  getSavedSearchById(id: string): Promise<SavedSearch | undefined>;
+  createSavedSearch(search: InsertSavedSearch): Promise<SavedSearch>;
+  updateSavedSearch(id: string, search: Partial<InsertSavedSearch>): Promise<SavedSearch | undefined>;
+  deleteSavedSearch(id: string): Promise<boolean>;
+  updateSavedSearchLastAlert(id: string): Promise<SavedSearch | undefined>;
+  getSavedSearchesWithAlerts(): Promise<(SavedSearch & { user: User })[]>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -592,6 +603,75 @@ export class DatabaseStorage implements IStorage {
       .from(userCvs)
       .where(and(eq(userCvs.userId, userId), eq(userCvs.isDefault, true)));
     return cv;
+  }
+
+  async getSavedSearchesByUserId(userId: string): Promise<SavedSearch[]> {
+    return db
+      .select()
+      .from(savedSearches)
+      .where(eq(savedSearches.userId, userId))
+      .orderBy(desc(savedSearches.createdAt));
+  }
+
+  async getSavedSearchById(id: string): Promise<SavedSearch | undefined> {
+    const [search] = await db
+      .select()
+      .from(savedSearches)
+      .where(eq(savedSearches.id, id));
+    return search;
+  }
+
+  async createSavedSearch(searchData: InsertSavedSearch): Promise<SavedSearch> {
+    const [search] = await db
+      .insert(savedSearches)
+      .values(searchData)
+      .returning();
+    return search;
+  }
+
+  async updateSavedSearch(id: string, searchData: Partial<InsertSavedSearch>): Promise<SavedSearch | undefined> {
+    const [search] = await db
+      .update(savedSearches)
+      .set(searchData)
+      .where(eq(savedSearches.id, id))
+      .returning();
+    return search;
+  }
+
+  async deleteSavedSearch(id: string): Promise<boolean> {
+    await db.delete(savedSearches).where(eq(savedSearches.id, id));
+    return true;
+  }
+
+  async updateSavedSearchLastAlert(id: string): Promise<SavedSearch | undefined> {
+    const [search] = await db
+      .update(savedSearches)
+      .set({ lastAlertSent: new Date() })
+      .where(eq(savedSearches.id, id))
+      .returning();
+    return search;
+  }
+
+  async getSavedSearchesWithAlerts(): Promise<(SavedSearch & { user: User })[]> {
+    const results = await db
+      .select({
+        id: savedSearches.id,
+        userId: savedSearches.userId,
+        name: savedSearches.name,
+        searchQuery: savedSearches.searchQuery,
+        vesselType: savedSearches.vesselType,
+        jobType: savedSearches.jobType,
+        location: savedSearches.location,
+        alertsEnabled: savedSearches.alertsEnabled,
+        alertFrequency: savedSearches.alertFrequency,
+        lastAlertSent: savedSearches.lastAlertSent,
+        createdAt: savedSearches.createdAt,
+        user: users,
+      })
+      .from(savedSearches)
+      .innerJoin(users, eq(savedSearches.userId, users.id))
+      .where(eq(savedSearches.alertsEnabled, true));
+    return results as (SavedSearch & { user: User })[];
   }
 }
 

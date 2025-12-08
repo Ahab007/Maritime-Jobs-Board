@@ -144,6 +144,24 @@ export const userCvs = pgTable("user_cvs", {
   createdAt: timestamp("created_at").defaultNow(),
 });
 
+// Alert frequency enum
+export const alertFrequencyEnum = pgEnum("alert_frequency", ["daily", "weekly", "instant"]);
+
+// Saved searches for job alerts
+export const savedSearches = pgTable("saved_searches", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").notNull().references(() => users.id),
+  name: varchar("name").notNull(),
+  searchQuery: varchar("search_query"),
+  vesselType: varchar("vessel_type"),
+  jobType: varchar("job_type"),
+  location: varchar("location"),
+  alertsEnabled: boolean("alerts_enabled").default(true),
+  alertFrequency: alertFrequencyEnum("alert_frequency").default("daily"),
+  lastAlertSent: timestamp("last_alert_sent"),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
 // Relations
 export const usersRelations = relations(users, ({ one, many }) => ({
   company: one(companies, {
@@ -157,6 +175,14 @@ export const usersRelations = relations(users, ({ one, many }) => ({
   applications: many(applications),
   savedJobs: many(savedJobs),
   cvs: many(userCvs),
+  savedSearches: many(savedSearches),
+}));
+
+export const savedSearchesRelations = relations(savedSearches, ({ one }) => ({
+  user: one(users, {
+    fields: [savedSearches.userId],
+    references: [users.id],
+  }),
 }));
 
 export const userCvsRelations = relations(userCvs, ({ one }) => ({
@@ -220,6 +246,7 @@ export const insertJobSchema = createInsertSchema(jobs).omit({ id: true, created
 export const insertApplicationSchema = createInsertSchema(applications).omit({ id: true, createdAt: true, updatedAt: true });
 export const insertSavedJobSchema = createInsertSchema(savedJobs).omit({ id: true, createdAt: true });
 export const insertUserCvSchema = createInsertSchema(userCvs).omit({ id: true, createdAt: true });
+export const insertSavedSearchSchema = createInsertSchema(savedSearches).omit({ id: true, createdAt: true, lastAlertSent: true });
 
 // Types
 export type UpsertUser = typeof users.$inferInsert;
@@ -236,6 +263,8 @@ export type InsertSavedJob = z.infer<typeof insertSavedJobSchema>;
 export type SavedJob = typeof savedJobs.$inferSelect;
 export type InsertUserCv = z.infer<typeof insertUserCvSchema>;
 export type UserCv = typeof userCvs.$inferSelect;
+export type InsertSavedSearch = z.infer<typeof insertSavedSearchSchema>;
+export type SavedSearch = typeof savedSearches.$inferSelect;
 
 // Extended types for frontend use
 export type JobWithCompany = Job & { company: Company };

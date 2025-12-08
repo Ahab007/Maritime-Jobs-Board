@@ -82,6 +82,18 @@ const notificationSettingsSchema = z.object({
   emailNewApplications: z.boolean().optional(),
 });
 
+const savedSearchCreateSchema = z.object({
+  name: z.string().min(1, "Name is required"),
+  searchQuery: z.string().optional(),
+  vesselType: z.string().optional(),
+  jobType: z.string().optional(),
+  location: z.string().optional(),
+  alertsEnabled: z.boolean().optional(),
+  alertFrequency: z.enum(["daily", "weekly", "instant"]).optional(),
+});
+
+const savedSearchUpdateSchema = savedSearchCreateSchema.partial();
+
 const logoUpdateSchema = z.object({
   logoUrl: z.string(),
 });
@@ -753,6 +765,97 @@ export async function registerRoutes(
     } catch (error) {
       console.error("Error setting default CV:", error);
       res.status(500).json({ message: "Failed to set default CV" });
+    }
+  });
+
+  // Saved searches routes
+  app.get("/api/saved-searches", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const searches = await storage.getSavedSearchesByUserId(userId);
+      res.json(searches);
+    } catch (error) {
+      console.error("Error fetching saved searches:", error);
+      res.status(500).json({ message: "Failed to fetch saved searches" });
+    }
+  });
+
+  app.post("/api/saved-searches", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const parsed = savedSearchCreateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Invalid search data", errors: parsed.error.flatten() });
+      }
+      const search = await storage.createSavedSearch({
+        ...parsed.data,
+        userId,
+      });
+      res.json(search);
+    } catch (error) {
+      console.error("Error creating saved search:", error);
+      res.status(500).json({ message: "Failed to create saved search" });
+    }
+  });
+
+  app.put("/api/saved-searches/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const searchId = req.params.id;
+
+      const existingSearch = await storage.getSavedSearchById(searchId);
+      if (!existingSearch || existingSearch.userId !== userId) {
+        return res.status(404).json({ message: "Saved search not found" });
+      }
+
+      const parsed = savedSearchUpdateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Invalid search data", errors: parsed.error.flatten() });
+      }
+
+      const search = await storage.updateSavedSearch(searchId, parsed.data);
+      res.json(search);
+    } catch (error) {
+      console.error("Error updating saved search:", error);
+      res.status(500).json({ message: "Failed to update saved search" });
+    }
+  });
+
+  app.delete("/api/saved-searches/:id", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const searchId = req.params.id;
+
+      const existingSearch = await storage.getSavedSearchById(searchId);
+      if (!existingSearch || existingSearch.userId !== userId) {
+        return res.status(404).json({ message: "Saved search not found" });
+      }
+
+      await storage.deleteSavedSearch(searchId);
+      res.json({ success: true });
+    } catch (error) {
+      console.error("Error deleting saved search:", error);
+      res.status(500).json({ message: "Failed to delete saved search" });
+    }
+  });
+
+  app.patch("/api/saved-searches/:id/toggle-alerts", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const searchId = req.params.id;
+
+      const existingSearch = await storage.getSavedSearchById(searchId);
+      if (!existingSearch || existingSearch.userId !== userId) {
+        return res.status(404).json({ message: "Saved search not found" });
+      }
+
+      const search = await storage.updateSavedSearch(searchId, {
+        alertsEnabled: !existingSearch.alertsEnabled,
+      });
+      res.json(search);
+    } catch (error) {
+      console.error("Error toggling alerts:", error);
+      res.status(500).json({ message: "Failed to toggle alerts" });
     }
   });
 

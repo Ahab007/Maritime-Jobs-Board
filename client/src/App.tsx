@@ -19,6 +19,7 @@ import EmployerJobForm from "@/pages/employer-job-form";
 import EmployerApplications from "@/pages/employer-applications";
 import EmployerCompanyEdit from "@/pages/employer-company-edit";
 import Settings from "@/pages/settings";
+import SavedSearches from "@/pages/saved-searches";
 import NotFound from "@/pages/not-found";
 
 function Router() {
@@ -31,6 +32,7 @@ function Router() {
       <Route path="/companies/:id" component={CompanyDetail} />
       <Route path="/dashboard" component={Dashboard} />
       <Route path="/profile" component={Profile} />
+      <Route path="/saved-searches" component={SavedSearches} />
       <Route path="/role-selection" component={RoleSelection} />
       <Route path="/employer/dashboard" component={EmployerDashboard} />
       <Route path="/employer/jobs/new" component={EmployerJobForm} />

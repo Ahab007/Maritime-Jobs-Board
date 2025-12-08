@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
-import { Briefcase, FileText, Bookmark, User, Clock, CheckCircle, XCircle, Eye } from "lucide-react";
+import { Briefcase, FileText, Bookmark, User, Clock, CheckCircle, XCircle, Eye, Bell, Search } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -10,7 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
-import type { ApplicationWithJob, SavedJob, JobWithCompany, JobSeekerProfile } from "@shared/schema";
+import type { ApplicationWithJob, SavedJob, JobWithCompany, JobSeekerProfile, SavedSearch } from "@shared/schema";
 import { formatDistanceToNow } from "date-fns";
 
 const statusConfig: Record<string, { label: string; icon: React.ElementType; color: string }> = {
@@ -52,6 +52,11 @@ export default function Dashboard() {
 
   const { data: profile, isLoading: profileLoading } = useQuery<JobSeekerProfile>({
     queryKey: ["/api/profile"],
+    enabled: isAuthenticated,
+  });
+
+  const { data: savedSearches } = useQuery<SavedSearch[]>({
+    queryKey: ["/api/saved-searches"],
     enabled: isAuthenticated,
   });
 
@@ -152,6 +157,39 @@ export default function Dashboard() {
             </Card>
           ))}
         </div>
+
+        <Card className="mb-8">
+          <CardHeader className="pb-3">
+            <CardTitle className="text-lg">Quick Actions</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="flex flex-wrap gap-3">
+              <Link href="/jobs">
+                <Button variant="outline" data-testid="button-browse-jobs">
+                  <Search className="h-4 w-4 mr-2" />
+                  Browse Jobs
+                </Button>
+              </Link>
+              <Link href="/saved-searches">
+                <Button variant="outline" data-testid="button-saved-searches">
+                  <Bell className="h-4 w-4 mr-2" />
+                  Saved Searches
+                  {savedSearches && savedSearches.length > 0 && (
+                    <Badge variant="secondary" className="ml-2">
+                      {savedSearches.length}
+                    </Badge>
+                  )}
+                </Button>
+              </Link>
+              <Link href="/profile">
+                <Button variant="outline" data-testid="button-my-profile">
+                  <User className="h-4 w-4 mr-2" />
+                  My Profile
+                </Button>
+              </Link>
+            </div>
+          </CardContent>
+        </Card>
 
         <Tabs defaultValue="applications">
           <TabsList>
