@@ -38,6 +38,10 @@ export const users = pgTable("users", {
   lastName: varchar("last_name"),
   profileImageUrl: varchar("profile_image_url"),
   role: userRoleEnum("role").default("jobseeker"),
+  emailNotifications: boolean("email_notifications").default(true),
+  emailApplicationUpdates: boolean("email_application_updates").default(true),
+  emailJobAlerts: boolean("email_job_alerts").default(true),
+  emailNewApplications: boolean("email_new_applications").default(true),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });

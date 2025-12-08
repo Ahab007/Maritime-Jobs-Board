@@ -1,5 +1,5 @@
 import { Link, useLocation } from "wouter";
-import { Anchor, Menu, X, User, LogOut, Building2, Briefcase } from "lucide-react";
+import { Anchor, Menu, X, User, LogOut, Building2, Briefcase, Settings } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { useAuth } from "@/hooks/useAuth";
@@ -115,6 +115,12 @@ export function Header() {
                       </DropdownMenuItem>
                     </>
                   )}
+                  <DropdownMenuItem asChild>
+                    <Link href="/settings" className="cursor-pointer" data-testid="link-settings">
+                      <Settings className="mr-2 h-4 w-4" />
+                      Settings
+                    </Link>
+                  </DropdownMenuItem>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem asChild>
                     <a href="/api/logout" className="cursor-pointer text-destructive" data-testid="link-logout">

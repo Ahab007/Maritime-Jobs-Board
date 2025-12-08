@@ -6,6 +6,7 @@ import { ObjectStorageService, ObjectNotFoundError, ObjectStorageNotConfiguredEr
 import { ObjectPermission } from "./objectAcl";
 import { insertJobSchema, insertCompanySchema, insertJobSeekerProfileSchema, insertApplicationSchema } from "@shared/schema";
 import { z } from "zod";
+import { sendApplicationConfirmation, sendNewApplicationNotification, sendApplicationStatusUpdate, isEmailConfigured } from "./email";
 
 const roleSchema = z.object({
   role: z.enum(["employer", "jobseeker"]),
@@ -62,6 +63,17 @@ const savedJobSchema = z.object({
 const cvUpdateSchema = z.object({
   cvUrl: z.string(),
   cvFileName: z.string(),
+});
+
+const notificationSettingsSchema = z.object({
+  emailNotifications: z.boolean().optional(),
+  emailApplicationUpdates: z.boolean().optional(),
+  emailJobAlerts: z.boolean().optional(),
+  emailNewApplications: z.boolean().optional(),
+});
+
+const logoUpdateSchema = z.object({
+  logoUrl: z.string(),
 });
 
 export async function registerRoutes(
@@ -370,6 +382,42 @@ export async function registerRoutes(
         cvUrl,
         cvFileName,
       });
+
+      // Send email notifications (non-blocking)
+      (async () => {
+        try {
+          const applicant = await storage.getUser(userId);
+          const job = await storage.getJobById(jobId);
+          if (!applicant || !job) return;
+          
+          const company = await storage.getCompanyById(job.companyId);
+          if (!company) return;
+          
+          const employer = await storage.getUser(company.userId);
+          const profile = await storage.getJobSeekerProfile(userId);
+
+          // Send confirmation to applicant if they have notifications enabled (default true if undefined)
+          const applicantNotifs = applicant.emailNotifications !== false;
+          const applicantAppUpdates = applicant.emailApplicationUpdates !== false;
+          if (applicantNotifs && applicantAppUpdates && applicant.email) {
+            const applicantName = [applicant.firstName, applicant.lastName].filter(Boolean).join(" ") || "Applicant";
+            await sendApplicationConfirmation(applicant.email, applicantName, job.title, company.name);
+          }
+
+          // Send notification to employer if they have notifications enabled (default true if undefined)
+          if (employer && employer.email) {
+            const employerNotifs = employer.emailNotifications !== false;
+            const employerNewApps = employer.emailNewApplications !== false;
+            if (employerNotifs && employerNewApps) {
+              const applicantName = [applicant.firstName, applicant.lastName].filter(Boolean).join(" ") || "Applicant";
+              await sendNewApplicationNotification(employer.email, applicantName, job.title, profile?.title || undefined);
+            }
+          }
+        } catch (emailError) {
+          console.error("Error sending application emails:", emailError);
+        }
+      })();
+
       res.json(application);
     } catch (error) {
       console.error("Error creating application:", error);
@@ -390,6 +438,30 @@ export async function registerRoutes(
       }
       const { status, notes } = parsed.data;
       const application = await storage.updateApplicationStatus(req.params.id, status, notes);
+      
+      if (!application) {
+        return res.status(404).json({ message: "Application not found" });
+      }
+
+      // Send status update email to applicant (non-blocking)
+      (async () => {
+        try {
+          const applicant = await storage.getUser(application.userId);
+          const job = await storage.getJobById(application.jobId);
+
+          if (applicant && job && applicant.email) {
+            const applicantNotifs = applicant.emailNotifications !== false;
+            const applicantAppUpdates = applicant.emailApplicationUpdates !== false;
+            if (applicantNotifs && applicantAppUpdates) {
+              const applicantName = [applicant.firstName, applicant.lastName].filter(Boolean).join(" ") || "Applicant";
+              await sendApplicationStatusUpdate(applicant.email, applicantName, job.title, company.name, status);
+            }
+          }
+        } catch (emailError) {
+          console.error("Error sending status update email:", emailError);
+        }
+      })();
+
       res.json(application);
     } catch (error) {
       console.error("Error updating application:", error);
@@ -449,6 +521,45 @@ export async function registerRoutes(
       console.error("Error checking saved job:", error);
       res.status(500).json({ message: "Failed to check saved job" });
     }
+  });
+
+  // Settings routes
+  app.put("/api/settings/notifications", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const parsed = notificationSettingsSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Invalid settings", errors: parsed.error.flatten() });
+      }
+      const user = await storage.updateUserNotificationSettings(userId, parsed.data);
+      res.json(user);
+    } catch (error) {
+      console.error("Error updating notification settings:", error);
+      res.status(500).json({ message: "Failed to update settings" });
+    }
+  });
+
+  app.put("/api/company/logo", isAuthenticated, requireRole("employer"), async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const company = await storage.getCompanyByUserId(userId);
+      if (!company) {
+        return res.status(404).json({ message: "Company not found" });
+      }
+      const parsed = logoUpdateSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ message: "Invalid logo data", errors: parsed.error.flatten() });
+      }
+      const updatedCompany = await storage.updateCompany(company.id, { logoUrl: parsed.data.logoUrl });
+      res.json(updatedCompany);
+    } catch (error) {
+      console.error("Error updating company logo:", error);
+      res.status(500).json({ message: "Failed to update logo" });
+    }
+  });
+
+  app.get("/api/email/status", isAuthenticated, async (req, res) => {
+    res.json({ configured: isEmailConfigured() });
   });
 
   // Object storage routes

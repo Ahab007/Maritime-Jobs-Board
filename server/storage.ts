@@ -28,6 +28,7 @@ export interface IStorage {
   getUser(id: string): Promise<User | undefined>;
   upsertUser(user: UpsertUser): Promise<User>;
   updateUserRole(id: string, role: "employer" | "jobseeker"): Promise<User | undefined>;
+  updateUserNotificationSettings(id: string, settings: { emailNotifications?: boolean; emailApplicationUpdates?: boolean; emailJobAlerts?: boolean; emailNewApplications?: boolean }): Promise<User | undefined>;
 
   getJobSeekerProfile(userId: string): Promise<JobSeekerProfile | undefined>;
   upsertJobSeekerProfile(profile: InsertJobSeekerProfile): Promise<JobSeekerProfile>;
@@ -84,6 +85,15 @@ export class DatabaseStorage implements IStorage {
     const [user] = await db
       .update(users)
       .set({ role, updatedAt: new Date() })
+      .where(eq(users.id, id))
+      .returning();
+    return user;
+  }
+
+  async updateUserNotificationSettings(id: string, settings: { emailNotifications?: boolean; emailApplicationUpdates?: boolean; emailJobAlerts?: boolean; emailNewApplications?: boolean }): Promise<User | undefined> {
+    const [user] = await db
+      .update(users)
+      .set({ ...settings, updatedAt: new Date() })
       .where(eq(users.id, id))
       .returning();
     return user;
