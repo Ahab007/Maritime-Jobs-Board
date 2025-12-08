@@ -162,6 +162,14 @@ export const savedSearches = pgTable("saved_searches", {
   createdAt: timestamp("created_at").defaultNow(),
 });
 
+// Job views for analytics
+export const jobViews = pgTable("job_views", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  jobId: varchar("job_id").notNull().references(() => jobs.id),
+  viewerUserId: varchar("viewer_user_id"),
+  viewedAt: timestamp("viewed_at").defaultNow(),
+});
+
 // Relations
 export const usersRelations = relations(users, ({ one, many }) => ({
   company: one(companies, {
@@ -214,6 +222,14 @@ export const jobsRelations = relations(jobs, ({ one, many }) => ({
   }),
   applications: many(applications),
   savedJobs: many(savedJobs),
+  views: many(jobViews),
+}));
+
+export const jobViewsRelations = relations(jobViews, ({ one }) => ({
+  job: one(jobs, {
+    fields: [jobViews.jobId],
+    references: [jobs.id],
+  }),
 }));
 
 export const applicationsRelations = relations(applications, ({ one }) => ({
@@ -247,6 +263,7 @@ export const insertApplicationSchema = createInsertSchema(applications).omit({ i
 export const insertSavedJobSchema = createInsertSchema(savedJobs).omit({ id: true, createdAt: true });
 export const insertUserCvSchema = createInsertSchema(userCvs).omit({ id: true, createdAt: true });
 export const insertSavedSearchSchema = createInsertSchema(savedSearches).omit({ id: true, createdAt: true, lastAlertSent: true });
+export const insertJobViewSchema = createInsertSchema(jobViews).omit({ id: true, viewedAt: true });
 
 // Types
 export type UpsertUser = typeof users.$inferInsert;
@@ -265,6 +282,25 @@ export type InsertUserCv = z.infer<typeof insertUserCvSchema>;
 export type UserCv = typeof userCvs.$inferSelect;
 export type InsertSavedSearch = z.infer<typeof insertSavedSearchSchema>;
 export type SavedSearch = typeof savedSearches.$inferSelect;
+export type InsertJobView = z.infer<typeof insertJobViewSchema>;
+export type JobView = typeof jobViews.$inferSelect;
+
+// Analytics types
+export type JobAnalytics = {
+  jobId: string;
+  jobTitle: string;
+  views: number;
+  applications: number;
+  conversionRate: number;
+};
+
+export type AnalyticsData = {
+  totalViews: number;
+  totalApplications: number;
+  jobAnalytics: JobAnalytics[];
+  viewsByDay: { date: string; views: number }[];
+  applicationsByDay: { date: string; applications: number }[];
+};
 
 // Extended types for frontend use
 export type JobWithCompany = Job & { company: Company };

@@ -14,6 +14,7 @@ import {
   FileText,
   Edit,
   Star,
+  BarChart3,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -140,7 +141,13 @@ export default function EmployerDashboard() {
                 <p className="text-muted-foreground">Employer Dashboard</p>
               </div>
             </div>
-            <div className="flex gap-3">
+            <div className="flex flex-wrap gap-3">
+              <Link href="/employer/analytics">
+                <Button variant="outline" data-testid="button-analytics">
+                  <BarChart3 className="h-4 w-4 mr-2" />
+                  Analytics
+                </Button>
+              </Link>
               <Link href="/employer/company/edit">
                 <Button variant="outline" data-testid="button-edit-company">
                   <Edit className="h-4 w-4 mr-2" />

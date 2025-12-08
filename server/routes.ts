@@ -390,6 +390,33 @@ export async function registerRoutes(
     }
   });
 
+  app.get("/api/employer/analytics", isAuthenticated, requireRole("employer"), async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const company = await storage.getCompanyByUserId(userId);
+      if (!company) {
+        return res.json({ totalViews: 0, totalApplications: 0, jobAnalytics: [], viewsByDay: [], applicationsByDay: [] });
+      }
+      const analytics = await storage.getAnalyticsByCompanyId(company.id);
+      res.json(analytics);
+    } catch (error) {
+      console.error("Error fetching analytics:", error);
+      res.status(500).json({ message: "Failed to fetch analytics" });
+    }
+  });
+
+  app.post("/api/jobs/:id/view", async (req, res) => {
+    try {
+      const jobId = req.params.id;
+      const userId = (req as any).user?.claims?.sub;
+      await storage.recordJobView(jobId, userId);
+      res.json({ success: true });
+    } catch (error) {
+      console.error("Error recording job view:", error);
+      res.status(500).json({ message: "Failed to record view" });
+    }
+  });
+
   // Application routes
   app.get("/api/applications", isAuthenticated, async (req: any, res) => {
     try {

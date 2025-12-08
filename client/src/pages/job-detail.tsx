@@ -1,5 +1,6 @@
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useParams, Link } from "wouter";
+import { useEffect, useRef } from "react";
 import { MapPin, Ship, Clock, Briefcase, DollarSign, ArrowLeft, Building2, Globe, CheckCircle, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -32,10 +33,18 @@ export default function JobDetail() {
   const { id } = useParams<{ id: string }>();
   const { user, isAuthenticated } = useAuth();
   const { toast } = useToast();
+  const hasTrackedView = useRef(false);
 
   const { data: job, isLoading } = useQuery<JobWithCompany>({
     queryKey: ["/api/jobs", id],
   });
+
+  useEffect(() => {
+    if (id && !hasTrackedView.current) {
+      hasTrackedView.current = true;
+      fetch(`/api/jobs/${id}/view`, { method: "POST" }).catch(() => {});
+    }
+  }, [id]);
 
   const { data: hasApplied } = useQuery<{ hasApplied: boolean }>({
     queryKey: ["/api/jobs", id, "applied"],

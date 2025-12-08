@@ -7,6 +7,7 @@ import {
   savedJobs,
   userCvs,
   savedSearches,
+  jobViews,
   type User,
   type UpsertUser,
   type Company,
@@ -26,9 +27,11 @@ import {
   type JobWithCompany,
   type ApplicationWithJob,
   type ApplicationWithUser,
+  type AnalyticsData,
+  type JobView,
 } from "@shared/schema";
 import { db } from "./db";
-import { eq, and, desc, ilike, or, sql } from "drizzle-orm";
+import { eq, and, desc, ilike, or, inArray } from "drizzle-orm";
 
 export interface IStorage {
   getUser(id: string): Promise<User | undefined>;
@@ -80,6 +83,9 @@ export interface IStorage {
   deleteSavedSearch(id: string): Promise<boolean>;
   updateSavedSearchLastAlert(id: string): Promise<SavedSearch | undefined>;
   getSavedSearchesWithAlerts(): Promise<(SavedSearch & { user: User })[]>;
+
+  recordJobView(jobId: string, viewerUserId?: string): Promise<JobView>;
+  getAnalyticsByCompanyId(companyId: string): Promise<AnalyticsData>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -672,6 +678,90 @@ export class DatabaseStorage implements IStorage {
       .innerJoin(users, eq(savedSearches.userId, users.id))
       .where(eq(savedSearches.alertsEnabled, true));
     return results as (SavedSearch & { user: User })[];
+  }
+
+  async recordJobView(jobId: string, viewerUserId?: string): Promise<JobView> {
+    const [view] = await db
+      .insert(jobViews)
+      .values({ jobId, viewerUserId: viewerUserId || null })
+      .returning();
+    return view;
+  }
+
+  async getAnalyticsByCompanyId(companyId: string): Promise<AnalyticsData> {
+    const companyJobs = await db
+      .select({ id: jobs.id, title: jobs.title })
+      .from(jobs)
+      .where(eq(jobs.companyId, companyId));
+
+    if (companyJobs.length === 0) {
+      return {
+        totalViews: 0,
+        totalApplications: 0,
+        jobAnalytics: [],
+        viewsByDay: [],
+        applicationsByDay: [],
+      };
+    }
+
+    const jobIds = companyJobs.map((j) => j.id);
+    const thirtyDaysAgo = new Date();
+    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+
+    const allViews = await db
+      .select()
+      .from(jobViews)
+      .where(inArray(jobViews.jobId, jobIds));
+
+    const allApplications = await db
+      .select()
+      .from(applications)
+      .where(inArray(applications.jobId, jobIds));
+
+    const jobAnalytics = companyJobs.map((job) => {
+      const jobViewCount = allViews.filter((v) => v.jobId === job.id).length;
+      const jobAppCount = allApplications.filter((a) => a.jobId === job.id).length;
+      return {
+        jobId: job.id,
+        jobTitle: job.title,
+        views: jobViewCount,
+        applications: jobAppCount,
+        conversionRate: jobViewCount > 0 ? (jobAppCount / jobViewCount) * 100 : 0,
+      };
+    });
+
+    const viewsByDayMap: Record<string, number> = {};
+    const applicationsByDayMap: Record<string, number> = {};
+
+    allViews.forEach((view) => {
+      if (view.viewedAt && view.viewedAt >= thirtyDaysAgo) {
+        const dateKey = view.viewedAt.toISOString().split("T")[0];
+        viewsByDayMap[dateKey] = (viewsByDayMap[dateKey] || 0) + 1;
+      }
+    });
+
+    allApplications.forEach((app) => {
+      if (app.createdAt && app.createdAt >= thirtyDaysAgo) {
+        const dateKey = app.createdAt.toISOString().split("T")[0];
+        applicationsByDayMap[dateKey] = (applicationsByDayMap[dateKey] || 0) + 1;
+      }
+    });
+
+    const viewsByDay = Object.entries(viewsByDayMap)
+      .map(([date, views]) => ({ date, views }))
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    const applicationsByDay = Object.entries(applicationsByDayMap)
+      .map(([date, applications]) => ({ date, applications }))
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    return {
+      totalViews: allViews.length,
+      totalApplications: allApplications.length,
+      jobAnalytics,
+      viewsByDay,
+      applicationsByDay,
+    };
   }
 }
 
